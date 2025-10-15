@@ -1,0 +1,106 @@
+import requests
+from bs4 import BeautifulSoup
+import json
+import argparse
+from datetime import datetime, timedelta
+
+# Constants
+ECourts_URL = "https://services.ecourts.gov.in/ecourtindia_v6/"
+TODAY = datetime.now().strftime("%d-%m-%Y")
+TOMORROW = (datetime.now() + timedelta(days=1)).strftime("%d-%m-%Y")
+
+def get_case_details(cnr=None, case_type=None, case_number=None, case_year=None):
+    # Construct the URL for case details
+    url = f"{ECourts_URL}case_history.php?case_no={case_number}&case_type={case_type}&case_year={case_year}&cnr={cnr}"
+    
+    # Send request and parse HTML
+    response = requests.get(url)
+    soup = BeautifulSoup(response.content, 'html.parser')
+    
+    # Extract case details
+    case_details = {}
+    # ... (parse HTML to extract case details)
+    
+    return case_details
+
+def check_case_listing(case_details, date):
+    # Construct the URL for cause list
+    url = f"{ECourts_URL}cause_list.php?date={date}"
+    
+    # Send request and parse HTML
+    response = requests.get(url)
+    soup = BeautifulSoup(response.content, 'html.parser')
+    
+    # Find the case in the cause list
+    cases = soup.find_all('tr')
+    for case in cases:
+        case_info = case.find_all('td')
+        if case_info and case_info[0].text.strip() == case_details['case_number']:
+            return {
+                'serial_number': case_info[0].text.strip(),
+                'court_name': case_info[1].text.strip()
+            }
+    return None
+
+def download_case_pdf(case_details):
+    # Construct the URL for case PDF
+    url = f"{ECourts_URL}case_pdf.php?case_no={case_details['case_number']}&case_type={case_details['case_type']}&case_year={case_details['case_year']}"
+    
+    # Send request and save PDF
+    response = requests.get(url)
+    with open(f"{case_details['case_number']}.pdf", 'wb') as f:
+        f.write(response.content)
+
+def download_cause_list(date):
+    # Construct the URL for cause list
+    url = f"{ECourts_URL}cause_list.php?date={date}"
+    
+    # Send request and parse HTML
+    response = requests.get(url)
+    soup = BeautifulSoup(response.content, 'html.parser')
+    
+    # Save cause list to JSON or text file
+    cause_list = []
+    cases = soup.find_all('tr')
+    for case in cases:
+        case_info = case.find_all('td')
+        if case_info:
+            cause_list.append({
+                'serial_number': case_info[0].text.strip(),
+                'case_number': case_info[1].text.strip(),
+                'court_name': case_info[2].text.strip()
+            })
+    with open(f"cause_list_{date}.json", 'w') as f:
+        json.dump(cause_list, f)
+
+def main():
+    parser = argparse.ArgumentParser(description='Fetch court listings from eCourts')
+    parser.add_argument('--today', action='store_true', help='Check cases listed today')
+    parser.add_argument('--tomorrow', action='store_true', help='Check cases listed tomorrow')
+    parser.add_argument('--causelist', action='store_true', help='Download entire cause list for today')
+    parser.add_argument('--cnr', help='CNR number')
+    parser.add_argument('--case-type', help='Case type')
+    parser.add_argument('--case-number', help='Case number')
+    parser.add_argument('--case-year', help='Case year')
+    args = parser.parse_args()
+    
+    if args.causelist:
+        download_cause_list(TODAY)
+    
+    if args.cnr and args.case_type and args.case_number and args.case_year:
+        case_details = get_case_details(cnr=args.cnr, case_type=args.case_type, case_number=args.case_number, case_year=args.case_year)
+        if args.today:
+            listing = check_case_listing(case_details, TODAY)
+            if listing:
+                print(f"Case {case_details['case_number']} is listed today with serial number {listing['serial_number']} in court {listing['court_name']}")
+                # Download case PDF if available
+                download_case_pdf(case_details)
+        elif args.tomorrow:
+            listing = check_case_listing(case_details, TOMORROW)
+            if listing:
+                print(f"Case {case_details['case_number']} is listed tomorrow with serial number {listing['serial_number']} in court {listing['court_name']}")
+                # Download case PDF if available
+                download_case_pdf(case_details)
+
+if __name__ == '__main__':
+    main()
